@@ -13,7 +13,7 @@ This project gives you a browser‑based SQLite shell over your blog data, plus 
 ## Open the shell
 
 ```bash
-cd /home/meet/code/projects/git/sqlite-markdown
+make db
 python3 -m http.server 8000
 ```
 
@@ -31,9 +31,15 @@ http://localhost:8000/
 ```
 
 Tables:
-- `posts`
+- `posts` (also `url`, `description`, `word_count`)
 - `tags`
 - `post_tags`
+- `posts_fts` (full-text search)
+- `meta`
+
+Views: `sections`, `tag_counts`.
+
+The same database is behind the API ([API.md](../API.md)) and the `s3g` CLI.
 
 ## Query examples
 
@@ -60,7 +66,7 @@ ORDER BY count DESC;
 ```sql
 SELECT title, date, body_md
 FROM posts
-WHERE slug = 'projects/palm_go_sdk'
+WHERE section = 'projects' AND slug = 'palm_go_sdk'
 LIMIT 1;
 ```
 
@@ -158,23 +164,19 @@ LIMIT 5;
 
 Then click **Share Render**.
 
-## Full‑text search (FTS4)
+## Full-text search
 
-There is no prebuilt FTS table, but you can create one in the session:
-
-```sql
-CREATE VIRTUAL TABLE posts_fts USING fts4(title, body);
-INSERT INTO posts_fts(rowid, title, body)
-  SELECT id, title, body_md FROM posts;
-```
-
-Search:
+`posts_fts` indexes `title`, `description` and `body_md`. Join on rowid:
 
 ```sql
 SELECT p.slug, p.title
-FROM posts_fts f
-JOIN posts p ON p.id = f.rowid
-WHERE posts_fts MATCH 'sqlite';
+FROM posts_fts
+JOIN posts p ON p.id = posts_fts.rowid
+WHERE posts_fts MATCH 'sqlite'
+LIMIT 10;
 ```
 
-Note: this is in‑memory for the session unless you export it.
+In the file, `posts_fts` is FTS5. sql.js has no FTS5, so on load the
+shell creates a TEMP FTS4 table with the same name, which takes
+precedence. `MATCH` and `snippet()` work; `bm25()` and `ORDER BY rank`
+need FTS5 and work in the API and CLI only.

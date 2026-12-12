@@ -1,7 +1,55 @@
-# sqlite-markdown
+# s3g
 
-SQLite extension that adds a `markdown(text)` function (CommonMark via cmark).
-There’s also a tiny SQLite‑powered static site generator in `docs/s3g/`.
+The meetgor.com blog as a SQLite database. Three ways in, one file:
+
+- Browser shell: https://s3g.meetgor.com, SQL in the page (sql.js).
+- HTTP API: read-only, `/v1`. See [API.md](API.md).
+- CLI: `s3g`, online or offline.
+
+A daily job pulls the blog RSS into `data/posts.json`. `s3g db build`
+turns it into `data/s3g.db` (schema in `pkg/blogdb/schema.sql`), which
+all three read.
+
+The repo also has a SQLite extension that adds a `markdown(text)`
+function (CommonMark via cmark), and a small SQLite static site
+generator in `docs/s3g/`.
+
+## CLI
+
+```bash
+go install github.com/Mr-Destructive/sqlite-static-site-generator/cmd/s3g@latest
+
+s3g query "SELECT section, COUNT(*) AS n FROM posts GROUP BY section"
+s3g posts ls --section til --since 2025-01-01
+s3g posts get posts/http-query-method --md
+s3g search "query method"
+s3g render "SELECT slug, section FROM posts LIMIT 5" --share
+s3g schema posts
+s3g stats
+s3g                 # interactive SQL shell
+```
+
+Offline: `s3g pull` downloads the database to
+`$XDG_DATA_HOME/s3g/s3g.db`; then `s3g --offline ...` (or
+`S3G_OFFLINE=1`) runs every command against it with no network.
+
+Settings: flags, then `S3G_URL`, `S3G_OFFLINE`, `S3G_DB`, then
+`$XDG_CONFIG_HOME/s3g/config` (`key = value`). `s3g --help` lists exit
+codes. Completions: `s3g completion bash|zsh|fish|powershell`.
+
+## Develop
+
+```bash
+make db      # data/s3g.db from data/posts.json
+make test    # go test ./... and node --test test/
+s3g serve --posts data/posts.json   # API on 127.0.0.1:8080
+python3 -m http.server              # shell on :8000, after make db
+```
+
+The API runs on Vercel as a Go function (`api/v1.go`). The shell is on
+GitHub Pages; the Pages workflow builds `data/s3g.db` before upload.
+
+## markdown() extension
 
 ## Build (Step by Step)
 
@@ -163,7 +211,7 @@ public/site-index.html
 
 Full details live in `docs/s3g/README.md`.
 
-## Browser SQLite Shell
+## Browser shell
 
-There is a tiny browser shell at the repo root that loads the posts into SQLite (WASM) so you can query them as a table.
-Open `index.html` in a static server and run SQL against the `posts` table.
+`index.html` loads `data/s3g.db` into SQLite (WASM). Run `make db` first
+when serving the repo locally. See [docs/index.md](docs/index.md).
