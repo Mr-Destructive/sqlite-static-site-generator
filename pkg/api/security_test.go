@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Mr-Destructive/sqlite-static-site-generator"
 	"github.com/Mr-Destructive/sqlite-static-site-generator/pkg/blogdb"
+	"github.com/Mr-Destructive/sqlite-static-site-generator/pkg/s3g"
 )
 
 // A caller controls every byte of a rendered page (html column, templates).

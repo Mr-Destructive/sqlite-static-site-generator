@@ -17,7 +17,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Mr-Destructive/sqlite-static-site-generator"
+	"github.com/Mr-Destructive/sqlite-static-site-generator/pkg/s3g"
 )
 
 // DefaultURL is the public API.

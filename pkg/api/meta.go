@@ -7,9 +7,9 @@ import (
 	"os"
 	"strings"
 
-	"github.com/Mr-Destructive/sqlite-static-site-generator"
 	"github.com/Mr-Destructive/sqlite-static-site-generator/pkg/blogdb"
 	"github.com/Mr-Destructive/sqlite-static-site-generator/pkg/render"
+	"github.com/Mr-Destructive/sqlite-static-site-generator/pkg/s3g"
 )
 
 func (s *Server) getOpenAPI(*http.Request) *reply {

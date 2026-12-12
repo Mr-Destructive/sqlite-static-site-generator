@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Mr-Destructive/sqlite-static-site-generator"
 	"github.com/Mr-Destructive/sqlite-static-site-generator/pkg/blogdb"
 	"github.com/Mr-Destructive/sqlite-static-site-generator/pkg/render"
+	"github.com/Mr-Destructive/sqlite-static-site-generator/pkg/s3g"
 )
 
 // fixturePosts returns 45 posts over three sections and three years, plus

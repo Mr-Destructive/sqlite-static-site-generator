@@ -16,9 +16,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Mr-Destructive/sqlite-static-site-generator"
 	"github.com/Mr-Destructive/sqlite-static-site-generator/pkg/blogdb"
 	"github.com/Mr-Destructive/sqlite-static-site-generator/pkg/render"
+	"github.com/Mr-Destructive/sqlite-static-site-generator/pkg/s3g"
 	"gopkg.in/yaml.v3"
 )
 

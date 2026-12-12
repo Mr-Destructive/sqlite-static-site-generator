@@ -13,11 +13,11 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/Mr-Destructive/sqlite-static-site-generator"
+	"github.com/Mr-Destructive/sqlite-static-site-generator/pkg/s3g"
 	"gopkg.in/yaml.v3"
 )
 
-// spec is api/openapi.yaml, decoded. The checker below validates every
+// spec is pkg/s3g/openapi.yaml, decoded. The checker below validates every
 // response the tests receive against it, and records which operations
 // and status codes were exercised.
 type spec struct {

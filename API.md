@@ -1,7 +1,7 @@
 # s3g API
 
 Read-only HTTP API over the blog database. The full description is
-[api/openapi.yaml](api/openapi.yaml), also served at `/v1/openapi.json`.
+[pkg/s3g/openapi.yaml](pkg/s3g/openapi.yaml), also served at `/v1/openapi.json`.
 
 Base URL: `https://sqlite-static-site-generator.vercel.app`. Locally:
 `s3g serve --posts data/posts.json` (port 8080).

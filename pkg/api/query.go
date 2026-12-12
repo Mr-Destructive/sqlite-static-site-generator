@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Mr-Destructive/sqlite-static-site-generator"
+	"github.com/Mr-Destructive/sqlite-static-site-generator/pkg/s3g"
 	"github.com/Mr-Destructive/sqlite-static-site-generator/pkg/sqlguard"
 )
 

@@ -6,20 +6,20 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+
+	"github.com/Mr-Destructive/sqlite-static-site-generator/docs/s3g/templates"
 )
 
-// OpenAPIYAML is api/openapi.yaml.
+// OpenAPIYAML is pkg/s3g/openapi.yaml.
 //
-//go:embed api/openapi.yaml
+//go:embed openapi.yaml
 var OpenAPIYAML []byte
 
 // LayoutTemplate and PostTemplate are the default render templates, also
 // fetched by public/render.html.
 var (
-	//go:embed docs/s3g/templates/layout.html
-	LayoutTemplate string
-	//go:embed docs/s3g/templates/post.html
-	PostTemplate string
+	LayoutTemplate = templates.Layout
+	PostTemplate   = templates.Post
 )
 
 // Media types.

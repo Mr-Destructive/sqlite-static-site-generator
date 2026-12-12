@@ -11,9 +11,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/Mr-Destructive/sqlite-static-site-generator"
 	"github.com/Mr-Destructive/sqlite-static-site-generator/pkg/api"
 	"github.com/Mr-Destructive/sqlite-static-site-generator/pkg/blogdb"
+	"github.com/Mr-Destructive/sqlite-static-site-generator/pkg/s3g"
 )
 
 const posts = `[
