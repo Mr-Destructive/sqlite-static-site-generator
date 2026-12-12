@@ -1,9 +1,17 @@
 package api
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/Mr-Destructive/sqlite-static-site-generator"
+	"github.com/Mr-Destructive/sqlite-static-site-generator/pkg/blogdb"
 )
 
 // A caller controls every byte of a rendered page (html column, templates).
@@ -36,5 +44,66 @@ func TestRenderedHTMLIsSandboxed(t *testing.T) {
 		if resp.Header.Get("X-Content-Type-Options") != "nosniff" {
 			t.Fatalf("%s: no nosniff", target)
 		}
+	}
+}
+
+// One short query must not make the server hold or send hundreds of MB.
+func TestResultSizeIsBounded(t *testing.T) {
+	e := newEnv(t)
+	query := func(sql string) (int, []byte, string) {
+		t.Helper()
+		resp, body := e.do(t, s3g.MethodQuery, "/v1/query", sqlCT, sql)
+		return resp.StatusCode, body, resp.Header.Get("S3G-Truncated")
+	}
+	cols := strings.TrimSuffix(strings.Repeat("randomblob(1000000), ", 20), ", ")
+	if code, body, _ := query("SELECT " + cols); code != 422 || problemType(t, body) != "result-too-large" {
+		t.Fatalf("20 x 1 MB columns: %d %.200s", code, body)
+	}
+	if code, body, _ := query("SELECT zeroblob(2000000)"); code != 422 || !strings.Contains(string(body), "too big") {
+		t.Fatalf("2 MB value: %d %.200s", code, body)
+	}
+	if code, body, _ := query("SELECT " + strings.TrimSuffix(strings.Repeat("1, ", 65), ", ")); code != 422 {
+		t.Fatalf("65 columns: %d %.200s", code, body)
+	}
+	// Strings that grow when JSON-escaped count at their escaped size.
+	code, body, trunc := query("WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c LIMIT 40) " +
+		"SELECT replace(hex(zeroblob(250000)), '0', char(1)) FROM c")
+	if code != 200 || trunc != "true" || len(body) > MaxResultBytes+4096 {
+		t.Fatalf("many rows: %d truncated=%q, %d bytes", code, trunc, len(body))
+	}
+}
+
+func TestConcurrentQueriesAreBounded(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s3g.db")
+	if err := blogdb.Build(context.Background(), fixturePosts(), path); err != nil {
+		t.Fatal(err)
+	}
+	db, err := blogdb.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	s, err := New(db, Options{Timeout: 300 * time.Millisecond, MaxQueries: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(s)
+	defer srv.Close()
+	get := func() (int, string) {
+		resp, err := http.Get(srv.URL + "/v1/query?sql=SELECT+1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode, resp.Header.Get("Retry-After")
+	}
+	s.slots <- struct{}{} // a query is running
+	start := time.Now()
+	if code, ra := get(); code != 503 || ra == "" || time.Since(start) < 250*time.Millisecond {
+		t.Fatalf("with no free slot: %d Retry-After=%q after %s", code, ra, time.Since(start))
+	}
+	<-s.slots
+	if code, _ := get(); code != 200 {
+		t.Fatalf("with a free slot: %d", code)
 	}
 }

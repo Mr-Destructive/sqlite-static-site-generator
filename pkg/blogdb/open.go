@@ -17,8 +17,13 @@ import (
 )
 
 // Per-connection limits for untrusted SQL.
+//
+// A result row is copied whole into Go memory before the API can look at
+// it, so the largest row is about maxColumns * maxValueBytes. Keep that
+// product small: the biggest post body is about 100 KB.
 const (
-	maxValueBytes = 8 << 20  // SQLITE_LIMIT_LENGTH: largest string or blob
+	maxValueBytes = 1 << 20  // SQLITE_LIMIT_LENGTH: largest string or blob
+	maxColumns    = 64       // SQLITE_LIMIT_COLUMN: widest result row
 	maxSQLBytes   = 32 << 10 // SQLITE_LIMIT_SQL_LENGTH
 )
 
@@ -87,6 +92,7 @@ func (d *DB) Conn(ctx context.Context) (*sql.Conn, error) {
 	}
 	for id, v := range map[int]int{
 		sqlite3.SQLITE_LIMIT_LENGTH:     maxValueBytes,
+		sqlite3.SQLITE_LIMIT_COLUMN:     maxColumns,
 		sqlite3.SQLITE_LIMIT_SQL_LENGTH: maxSQLBytes,
 		sqlite3.SQLITE_LIMIT_ATTACHED:   0,
 	} {

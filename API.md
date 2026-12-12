@@ -83,7 +83,10 @@ The check is the first layer, not the only one. The file is opened with
 `mode=ro`, `immutable=1` and `PRAGMA query_only`. Each query runs with a
 3 second timeout (422 `query-timeout`), a row cap (default 1000, at most
 10000 via `max_rows`; the response says `truncated`), an 8 MiB result
-cap, `SQLITE_LIMIT_LENGTH` of 8 MiB and no attached databases.
+cap (422 `result-too-large` if one row is over it), values of at most
+1 MiB (`SQLITE_LIMIT_LENGTH`), at most 64 result columns and no
+attached databases. At most 4 queries run at once per server; a query
+that waits for a slot past its timeout gets 503 `busy`.
 
 Parameters bind as `?` (JSON array) or `:name` (JSON object). Values are
 strings, numbers, booleans (as 1 or 0) or null.
@@ -145,8 +148,10 @@ Errors are `application/problem+json` (RFC 9457). `type` is
 | `sql-rejected` | 422 | SQL broke a rule above |
 | `sql-error` | 422 | SQLite refused the query |
 | `query-timeout` | 422 | the query ran over 3 seconds |
+| `result-too-large` | 422 | one result row is over the 8 MiB result cap |
 | `internal` | 500 | a bug |
 | `unavailable` | 503 | the database could not be loaded |
+| `busy` | 503 | too many queries running; retry after `Retry-After` |
 
 ## Database
 

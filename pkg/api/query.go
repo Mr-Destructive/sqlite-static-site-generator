@@ -95,6 +95,14 @@ func (s *Server) execute(ctx context.Context, q string, params any, maxRows int)
 	}
 	ctx, cancel := context.WithTimeout(ctx, s.opt.Timeout)
 	defer cancel()
+	// Bound the queries running at once, so parallel requests cannot
+	// multiply the memory and CPU one query may use.
+	select {
+	case s.slots <- struct{}{}:
+		defer func() { <-s.slots }()
+	case <-ctx.Done():
+		return nil, &queryError{busy()}
+	}
 	start := time.Now()
 
 	conn, err := s.db.Conn(ctx)
@@ -129,7 +137,7 @@ func (s *Server) execute(ctx context.Context, q string, params any, maxRows int)
 	}
 	size := 0
 	for rows.Next() {
-		if len(res.Rows) >= maxRows || size > MaxResultBytes {
+		if len(res.Rows) >= maxRows {
 			res.Truncated = true
 			break
 		}
@@ -141,17 +149,27 @@ func (s *Server) execute(ctx context.Context, q string, params any, maxRows int)
 		if err := rows.Scan(ptrs...); err != nil {
 			return nil, sqlErr(err)
 		}
+		// Check the encoded size before keeping the row, so the result
+		// never grows past MaxResultBytes.
+		rowSize := 0
+		for _, v := range vals {
+			rowSize += encodedSize(v)
+		}
+		if size+rowSize > MaxResultBytes {
+			if len(res.Rows) == 0 {
+				return nil, &queryError{problem(http.StatusUnprocessableEntity, "result-too-large", "Result too large",
+					fmt.Sprintf("One row of the result is larger than the %d byte limit.", MaxResultBytes))}
+			}
+			res.Truncated = true
+			break
+		}
+		size += rowSize
 		for i, v := range vals {
 			switch x := v.(type) {
 			case []byte:
 				vals[i] = base64.StdEncoding.EncodeToString(x)
-				size += len(x) * 4 / 3
-			case string:
-				size += len(x)
 			case time.Time:
 				vals[i] = x.Format(time.RFC3339Nano)
-			default:
-				size += 8
 			}
 		}
 		res.Rows = append(res.Rows, vals)
@@ -162,6 +180,34 @@ func (s *Server) execute(ctx context.Context, q string, params any, maxRows int)
 	res.RowCount = len(res.Rows)
 	res.ElapsedMS = float64(time.Since(start).Microseconds()) / 1000
 	return res, nil
+}
+
+// encodedSize is an upper bound on the bytes v takes in a JSON result.
+func encodedSize(v any) int {
+	switch x := v.(type) {
+	case []byte:
+		return (len(x)+2)/3*4 + 3
+	case string:
+		n := len(x) + 3
+		for i := 0; i < len(x); i++ {
+			switch c := x[i]; {
+			case c < 0x20 || c == '"' || c == '\\':
+				n += 5 // \u00XX
+			case c >= 0x80:
+				n += 2 // invalid UTF-8 becomes U+FFFD; U+2028 becomes \u2028
+			}
+		}
+		return n
+	default:
+		return 32
+	}
+}
+
+func busy() *reply {
+	rep := problem(http.StatusServiceUnavailable, "busy", "Server busy",
+		"Too many queries are running. Try again shortly.")
+	rep.header.Set("Retry-After", "1")
+	return rep
 }
 
 func errReply(err error) *reply {

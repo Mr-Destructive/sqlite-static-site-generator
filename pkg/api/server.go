@@ -24,14 +24,15 @@ import (
 
 // Defaults for Options.
 const (
-	DefaultTimeout  = 3 * time.Second
-	DefaultMaxRows  = 1000
-	MaxRowsLimit    = 10000
-	MaxResultBytes  = 8 << 20
-	MaxBodyBytes    = 64 << 10
-	maxGetEquivURL  = 2000
-	cacheControl    = "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400"
-	problemTypeBase = "https://s3g.meetgor.com/API.md#"
+	DefaultTimeout    = 3 * time.Second
+	DefaultMaxRows    = 1000
+	MaxRowsLimit      = 10000
+	MaxResultBytes    = 8 << 20
+	MaxBodyBytes      = 64 << 10
+	DefaultMaxQueries = 4
+	maxGetEquivURL    = 2000
+	cacheControl      = "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400"
+	problemTypeBase   = "https://s3g.meetgor.com/API.md#"
 )
 
 // Options configure a Server.
@@ -39,6 +40,9 @@ type Options struct {
 	Timeout   time.Duration // per query
 	ShareBase string        // render.html URL for share links
 	Logger    *log.Logger   // nil: no request log
+	// MaxQueries is how many user queries may run at once; more wait
+	// for a slot until their timeout, then get 503.
+	MaxQueries int
 }
 
 // Server is an http.Handler for the API.
@@ -46,6 +50,7 @@ type Server struct {
 	db      *blogdb.DB
 	opt     Options
 	openapi []byte
+	slots   chan struct{}
 }
 
 // New returns a Server reading db.
@@ -56,6 +61,9 @@ func New(db *blogdb.DB, opt Options) (*Server, error) {
 	if opt.ShareBase == "" {
 		opt.ShareBase = render.DefaultShareBase
 	}
+	if opt.MaxQueries <= 0 {
+		opt.MaxQueries = DefaultMaxQueries
+	}
 	var doc any
 	if err := yaml.Unmarshal(s3g.OpenAPIYAML, &doc); err != nil {
 		return nil, fmt.Errorf("openapi.yaml: %w", err)
@@ -64,7 +72,7 @@ func New(db *blogdb.DB, opt Options) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("openapi.yaml: %w", err)
 	}
-	return &Server{db: db, opt: opt, openapi: js}, nil
+	return &Server{db: db, opt: opt, openapi: js, slots: make(chan struct{}, opt.MaxQueries)}, nil
 }
 
 // reply is a buffered response. Handlers return one; ServeHTTP adds
