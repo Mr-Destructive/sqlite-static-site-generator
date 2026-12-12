@@ -146,11 +146,15 @@ function printResult(result) {
   return printTable(result);
 }
 
-function splitStatements(sql) {
-  return sql
-    .split(';')
-    .map(s => s.trim())
-    .filter(Boolean);
+// Yield the statements in sql one at a time, split by SQLite's own
+// parser so semicolons in strings and comments do not split. Each
+// statement is prepared only after the previous one has run.
+function* statementsOf(database, sql) {
+  for (const stmt of database.iterateStatements(sql)) {
+    const text = stmt.getSQL().trim().replace(/;$/, '');
+    stmt.free();
+    if (text) yield text;
+  }
 }
 
 function flushOutputBuffer() {
@@ -205,84 +209,81 @@ async function init() {
     });
   }
 
-  registerMarkdown(db);
+  // The shell loads the same SQLite file the API and CLI use. It is built
+  // from data/posts.json by `s3g db build` (see the Pages workflow).
+  async function loadDatabase() {
+    const url = new URL('data/s3g.db', window.location.href);
+    const resp = await fetch(url);
+    if (!resp.ok) {
+      writeLine(`Could not load ${url.pathname} (${resp.status}). Build it with: make db`);
+      return;
+    }
+    const bytes = new Uint8Array(await resp.arrayBuffer());
+    db = new SQL.Database(bytes);
+    registerMarkdown(db);
+    createSearchIndex();
+    const res = db.exec('SELECT COUNT(*) FROM posts;');
+    const count = res[0] ? res[0].values[0][0] : 0;
+    setStatus('status-posts', String(count));
+    writeLine(`Loaded data/s3g.db (${count} posts)`);
+  }
 
-  async function loadSeed() {
-    const jsonUrl = new URL('data/posts.json', window.location.href);
-    const resp = await fetch(jsonUrl);
-    const data = await resp.json();
-    const createSql = `CREATE TABLE IF NOT EXISTS posts (
-      id INTEGER PRIMARY KEY,
-      slug TEXT NOT NULL UNIQUE,
-      section TEXT,
-      path TEXT NOT NULL UNIQUE,
-      title TEXT,
-      date TEXT,
-      tags_json TEXT,
-      meta_json TEXT,
-      body_md TEXT
-    );`;
-    const createTags = `CREATE TABLE IF NOT EXISTS tags (
-      id INTEGER PRIMARY KEY,
-      tag TEXT NOT NULL UNIQUE
-    );`;
-    const createPostTags = `CREATE TABLE IF NOT EXISTS post_tags (
-      post_id INTEGER NOT NULL,
-      tag_id INTEGER NOT NULL,
-      PRIMARY KEY (post_id, tag_id),
-      FOREIGN KEY(post_id) REFERENCES posts(id),
-      FOREIGN KEY(tag_id) REFERENCES tags(id)
-    );`;
-    db.exec(createSql);
-    db.exec(createTags);
-    db.exec(createPostTags);
-    const insert = db.prepare('INSERT OR REPLACE INTO posts(slug, section, path, title, date, tags_json, meta_json, body_md) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
-    const insertTag = db.prepare('INSERT OR IGNORE INTO tags(tag) VALUES (?)');
+  // posts_fts in the file is FTS5, which sql.js lacks. A TEMP FTS4 table
+  // with the same name shadows it, so MATCH queries work here too.
+  // bm25() and the rank column are FTS5 only.
+  function createSearchIndex() {
+    try {
+      db.exec(`DROP TABLE IF EXISTS temp.posts_fts;
+        CREATE VIRTUAL TABLE temp.posts_fts USING fts4(title, description, body_md, tokenize=porter);
+        INSERT INTO temp.posts_fts(docid, title, description, body_md)
+          SELECT id, title, description, body_md FROM main.posts;`);
+    } catch (err) {
+      writeLine(`Search index not available: ${err.message}`);
+    }
+  }
+
+  // Insert posts in the posts.json format, replacing posts with the same path.
+  function importPosts(data) {
+    const insert = db.prepare(`INSERT OR REPLACE INTO posts
+      (slug, section, path, title, date, tags_json, meta_json, body_md, url, description, word_count)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`);
+    const insertTag = db.prepare('INSERT INTO tags(tag) VALUES (?) ON CONFLICT(tag) DO UPDATE SET tag = excluded.tag RETURNING id');
     const insertPostTag = db.prepare('INSERT OR IGNORE INTO post_tags(post_id, tag_id) VALUES (?, ?)');
-    const chunkSize = 200;
-    for (let i = 0; i < data.length; i += chunkSize) {
-      db.exec('BEGIN');
-      const chunk = data.slice(i, i + chunkSize);
-      for (const p of chunk) {
-        insert.run([
-          p.slug,
-          p.section,
-          p.path,
-          p.title || null,
-          p.date || null,
-          p.tags ? JSON.stringify(p.tags) : null,
-          JSON.stringify(p.meta || {}),
-          p.body_md || ''
+    const one = (stmt, params) => {
+      stmt.bind(params);
+      stmt.step();
+      const v = stmt.get()[0];
+      stmt.reset();
+      return v;
+    };
+    db.exec('BEGIN');
+    try {
+      for (const p of data) {
+        const meta = p.meta || {};
+        const section = p.section || 'posts';
+        const body = p.body_md || '';
+        const date = /^\d{4}-\d{2}-\d{2}/.test(p.date || '') && !String(p.date).startsWith('0001') ? String(p.date).slice(0, 10) : null;
+        const tags = Array.isArray(p.tags) ? [...new Set(p.tags.map(t => String(t).trim()).filter(Boolean))] : [];
+        const postId = one(insert, [
+          p.slug, section, p.path || `${section}/${p.slug}.md`, p.title || null, date,
+          JSON.stringify(tags), JSON.stringify(meta), body,
+          meta.link || meta.url || null, meta.description || meta.excerpt || null,
+          body.split(/\s+/).filter(Boolean).length
         ]);
-        if (Array.isArray(p.tags)) {
-          for (const t of p.tags) {
-            const tag = String(t).trim();
-            if (!tag) continue;
-            insertTag.run([tag]);
-          }
-        }
-      }
-      // connect tags
-      for (const p of chunk) {
-        if (!Array.isArray(p.tags) || p.tags.length === 0) continue;
-        const postIdRes = db.exec(`SELECT id FROM posts WHERE slug='${String(p.slug).replace(/'/g, "''")}'`);
-        if (!postIdRes[0] || postIdRes[0].values.length === 0) continue;
-        const postId = postIdRes[0].values[0][0];
-        for (const t of p.tags) {
-          const tag = String(t).trim().replace(/'/g, "''");
-          if (!tag) continue;
-          const tagIdRes = db.exec(`SELECT id FROM tags WHERE tag='${tag}'`);
-          if (!tagIdRes[0] || tagIdRes[0].values.length === 0) continue;
-          const tagId = tagIdRes[0].values[0][0];
-          insertPostTag.run([postId, tagId]);
+        for (const tag of tags) {
+          insertPostTag.run([postId, one(insertTag, [tag])]);
         }
       }
       db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    } finally {
+      insert.free();
+      insertTag.free();
+      insertPostTag.free();
     }
-    insert.free();
-    insertTag.free();
-    insertPostTag.free();
-    writeLine(`Loaded data/posts.json (${data.length} posts)`);
+    createSearchIndex();
   }
 
   async function runSql(sql) {
@@ -389,7 +390,7 @@ async function init() {
         return;
       }
       if (cmd === '.databases') {
-        const res = db.exec("SELECT 'main' AS name, ':memory:' AS file UNION ALL SELECT 'temp' AS name, '' AS file;");
+        const res = db.exec("SELECT 'main' AS name, 'data/s3g.db' AS file UNION ALL SELECT 'temp' AS name, '' AS file;");
         if (res[0]) printResult(res[0]);
         return;
       }
@@ -627,10 +628,7 @@ async function init() {
         return;
       }
       if (cmd === '.reset') {
-        db = new SQL.Database();
-        registerMarkdown(db);
-        await loadSeed();
-        writeLine('DB reset');
+        await loadDatabase();
         return;
       }
       if (cmd === '.clear') {
@@ -645,8 +643,22 @@ async function init() {
       return;
     }
 
-    const statements = splitStatements(sql);
-    for (const stmt of statements) {
+    let count = 0;
+    let failed = false;
+    const statements = statementsOf(db, sql);
+    while (true) {
+      let next;
+      try {
+        next = statements.next();
+      } catch (err) {
+        lastError = err && err.message ? err.message : String(err);
+        if (!quietOn) writeLine(`Error: ${lastError}`);
+        failed = true;
+        break;
+      }
+      if (next.done) break;
+      const stmt = next.value;
+      count++;
       if (echoOn) writeLine(stmt + ';');
       const start = performance.now();
       try {
@@ -680,19 +692,11 @@ async function init() {
     }
     // auto-scroll after each execution
     window.scrollTo(0, document.body.scrollHeight);
-    if (statements.length === 0) writeLine('No rows');
+    if (count === 0 && !failed) writeLine('No rows');
   }
 
-  document.getElementById('reset').addEventListener('click', async () => {
-    db = new SQL.Database();
-    registerMarkdown(db);
-    await loadSeed();
-    writeLine('DB reset');
-  });
-  document.getElementById('load-seed').addEventListener('click', async () => {
-    await loadSeed();
-    writeLine('Loaded bundled posts');
-  });
+  document.getElementById('reset').addEventListener('click', loadDatabase);
+  document.getElementById('load-seed').addEventListener('click', loadDatabase);
   document.getElementById('clear-screen').addEventListener('click', clearScreen);
   document.getElementById('copy-screen').addEventListener('click', async () => {
     await navigator.clipboard.writeText(screenEl.textContent);
@@ -722,40 +726,34 @@ async function init() {
     const hasSlug = lowerCols.includes('slug');
     const hasBody = lowerCols.some(c => ['body_md','content','html','body_html'].includes(c));
 
+    // Same rules as pkg/render.Hydrate in the API.
     if (lastResult && hasSlug && !hasBody) {
       const slugIdx = lowerCols.indexOf('slug');
-      const extra = {};
-      for (const row of rows) {
+      const sectionIdx = lowerCols.indexOf('section');
+      const bySlug = db.prepare('SELECT title, date, body_md, description FROM posts WHERE slug = ? ORDER BY section LIMIT 1');
+      const bySection = db.prepare('SELECT title, date, body_md, description FROM posts WHERE section = ? AND slug = ? LIMIT 1');
+      const extras = rows.map(row => {
         const slug = row[slugIdx];
-        if (!slug) continue;
-        const res = db.exec(`SELECT slug, title, date, body_md, meta_json FROM posts WHERE slug='${String(slug).replace(/'/g, "''")}' LIMIT 1;`);
-        if (!res[0] || !res[0].values.length) continue;
-        const [s, title, date, body, meta] = res[0].values[0];
-        extra[s] = { title, date, body, meta };
-      }
+        if (!slug) return null;
+        const section = sectionIdx >= 0 ? row[sectionIdx] : '';
+        const stmt = section ? bySection : bySlug;
+        stmt.bind(section ? [section, slug] : [slug]);
+        const found = stmt.step() ? stmt.getAsObject() : null;
+        stmt.reset();
+        return found;
+      });
+      bySlug.free();
+      bySection.free();
 
-      const ensureCol = (name, getVal) => {
+      const ensureCol = (name, key) => {
         if (columns.includes(name)) return;
         columns.push(name);
-        for (const row of rows) {
-          const slug = row[slugIdx];
-          row.push(getVal(slug));
-        }
+        rows.forEach((row, i) => row.push((extras[i] && extras[i][key]) || ''));
       };
-
-      ensureCol('title', slug => (extra[slug] && extra[slug].title) || '');
-      ensureCol('date', slug => (extra[slug] && extra[slug].date) || '');
-      ensureCol('body_md', slug => (extra[slug] && extra[slug].body) || '');
-      ensureCol('description', slug => {
-        const meta = extra[slug] && extra[slug].meta;
-        if (!meta) return '';
-        try {
-          const obj = JSON.parse(meta);
-          return obj.description || obj.excerpt || '';
-        } catch {
-          return '';
-        }
-      });
+      ensureCol('title', 'title');
+      ensureCol('date', 'date');
+      ensureCol('body_md', 'body_md');
+      ensureCol('description', 'description');
     }
 
     const payload = {
@@ -826,91 +824,34 @@ async function init() {
   });
 
   document.getElementById('json-file').addEventListener('change', async e => {
-      const file = e.target.files[0];
-      if (!file) return;
-      const text = await file.text();
-    const data = JSON.parse(text);
-    const createSql = `CREATE TABLE IF NOT EXISTS posts (
-      id INTEGER PRIMARY KEY,
-      slug TEXT NOT NULL UNIQUE,
-      section TEXT,
-      path TEXT NOT NULL UNIQUE,
-      title TEXT,
-      date TEXT,
-      tags_json TEXT,
-      meta_json TEXT,
-      body_md TEXT
-    );`;
-    const createTags = `CREATE TABLE IF NOT EXISTS tags (
-      id INTEGER PRIMARY KEY,
-      tag TEXT NOT NULL UNIQUE
-    );`;
-    const createPostTags = `CREATE TABLE IF NOT EXISTS post_tags (
-      post_id INTEGER NOT NULL,
-      tag_id INTEGER NOT NULL,
-      PRIMARY KEY (post_id, tag_id),
-      FOREIGN KEY(post_id) REFERENCES posts(id),
-      FOREIGN KEY(tag_id) REFERENCES tags(id)
-    );`;
-    db.exec(createSql);
-    db.exec(createTags);
-    db.exec(createPostTags);
-    const insert = db.prepare('INSERT OR REPLACE INTO posts(slug, section, path, title, date, tags_json, meta_json, body_md) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
-    const insertTag = db.prepare('INSERT OR IGNORE INTO tags(tag) VALUES (?)');
-    const insertPostTag = db.prepare('INSERT OR IGNORE INTO post_tags(post_id, tag_id) VALUES (?, ?)');
-    db.exec('BEGIN');
-    for (const p of data) {
-      insert.run([
-        p.slug,
-        p.section,
-        p.path,
-        p.title || null,
-        p.date || null,
-        p.tags ? JSON.stringify(p.tags) : null,
-        JSON.stringify(p.meta || {}),
-        p.body_md || ''
-      ]);
-      if (Array.isArray(p.tags)) {
-        for (const t of p.tags) {
-          const tag = String(t).trim();
-          if (!tag) continue;
-          insertTag.run([tag]);
-        }
-      }
-    }
-    for (const p of data) {
-      if (!Array.isArray(p.tags) || p.tags.length === 0) continue;
-      const postIdRes = db.exec(`SELECT id FROM posts WHERE slug='${String(p.slug).replace(/'/g, "''")}'`);
-      if (!postIdRes[0] || postIdRes[0].values.length === 0) continue;
-      const postId = postIdRes[0].values[0][0];
-      for (const t of p.tags) {
-        const tag = String(t).trim().replace(/'/g, "''");
-        if (!tag) continue;
-        const tagIdRes = db.exec(`SELECT id FROM tags WHERE tag='${tag}'`);
-        if (!tagIdRes[0] || tagIdRes[0].values.length === 0) continue;
-        const tagId = tagIdRes[0].values[0][0];
-        insertPostTag.run([postId, tagId]);
-      }
-    }
-    insert.free();
-    insertTag.free();
-    insertPostTag.free();
-    db.exec('COMMIT');
+    const file = e.target.files[0];
+    if (!file) return;
+    try {
+      const data = JSON.parse(await file.text());
+      importPosts(data);
       writeLine(`Loaded JSON file: ${file.name} (${data.length} posts)`);
+    } catch (err) {
+      writeLine(`Error: ${err.message}`);
+    }
   });
 
   function getLastToken(value) {
-    const m = value.match(/[^\\s]+$/);
+    const m = value.match(/\S+$/);
     return m ? m[0] : '';
   }
 
   function replaceLastToken(value, replacement) {
-    return value.replace(/[^\\s]+$/, replacement);
+    return value.replace(/\S+$/, replacement);
   }
 
+  // Table, view and column names for tab completion.
   function getTableNames() {
     try {
-      const res = db.exec("SELECT name FROM sqlite_master WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' ORDER BY name;");
+      const res = db.exec(`SELECT name FROM sqlite_master
+        WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'posts_fts_%'
+        UNION SELECT DISTINCT c.name FROM sqlite_master m, pragma_table_info(m.name) c
+        WHERE m.type IN ('table','view') AND m.name NOT LIKE 'sqlite_%' AND m.name NOT LIKE 'posts_fts_%'
+        ORDER BY 1;`);
       if (!res[0]) return [];
       return res[0].values.map(v => String(v[0]));
     } catch {
@@ -1030,13 +971,7 @@ async function init() {
   });
 
 
-  await loadSeed();
-  try {
-    const res = db.exec('SELECT COUNT(*) AS count FROM posts;');
-    if (res[0] && res[0].values.length) {
-      setStatus('status-posts', String(res[0].values[0][0]));
-    }
-  } catch {}
+  await loadDatabase();
   writeLine('SQLite blog shell ready.');
   writeLine('Type .help for dot commands.');
   if (promptLabelEl) promptLabelEl.textContent = promptMain;

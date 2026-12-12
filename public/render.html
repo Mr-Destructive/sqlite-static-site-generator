@@ -21,13 +21,19 @@
       return JSON.parse(json);
     }
 
-    function replaceAll(template, vars) {
-      let out = template;
-      for (const [k, v] of Object.entries(vars)) {
-        const re = new RegExp(`{{\\s*${k}\\s*}}`, 'g');
-        out = out.replace(re, v == null ? '' : String(v));
-      }
-      return out;
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    // Replace {{name}} placeholders. Names in raw are inserted as HTML;
+    // the rest are escaped. Same rules as pkg/render in the API.
+    // A replacer function, not a string, so "$&" and "$'" in posts stay as is.
+    function fill(template, vars, raw) {
+      return template.replace(/\{\{\s*(\w+)\s*\}\}/g, (m, name) => {
+        if (!Object.prototype.hasOwnProperty.call(vars, name)) return m;
+        const v = vars[name] == null ? '' : String(vars[name]);
+        return raw.includes(name) ? v : escapeHtml(v);
+      });
     }
 
     async function getTemplates(payload) {
@@ -54,12 +60,12 @@
         const html = rowValue(row, cols, ['html','body_html']);
         const md = rowValue(row, cols, ['body_md','content']);
         const content = html || (md ? marked.parse(String(md)) : '');
-        return replaceAll(postTpl, {
+        return fill(postTpl, {
           title: title || vars.title || 'Untitled',
           date: date || '',
           description: desc || vars.description || '',
           content
-        });
+        }, ['content']);
       }).join('\n');
     }
 
@@ -72,12 +78,12 @@
       const html = rowValue(row, cols, ['html','body_html']);
       const md = rowValue(row, cols, ['body_md','content']);
       const content = html || (md ? marked.parse(String(md)) : '');
-      return replaceAll(postTpl, {
+      return fill(postTpl, {
         title: title || vars.title || 'Untitled',
         date: date || '',
         description: desc || vars.description || '',
         content
-      });
+      }, ['content']);
     }
 
     async function main() {
@@ -89,7 +95,7 @@
       }
 
       if (payload.error) {
-        app.innerHTML = `<pre style=\"white-space:pre-wrap\">${payload.error}</pre>`;
+        app.innerHTML = `<pre style="white-space:pre-wrap">${escapeHtml(payload.error)}</pre>`;
         return;
       }
 
@@ -108,10 +114,11 @@
           ? renderList(rows, cols, postTpl, vars)
           : renderSingle(rows, cols, postTpl, vars);
 
-      const page = replaceAll(layoutTpl, {
+      const page = fill(layoutTpl, {
         title: pageTitle,
-        body
-      });
+        body,
+        layout_class: vars.layout_class || ''
+      }, ['body']);
 
       document.open();
       document.write(page);
