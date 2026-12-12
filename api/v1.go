@@ -8,6 +8,8 @@ package handler
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"net/url"
@@ -42,14 +44,52 @@ func findPosts() (string, error) {
 	return "", errors.New("data/posts.json not found in the function bundle")
 }
 
+// fetchDB downloads the database the Pages workflow publishes. It is the
+// fallback when posts.json is not in the bundle.
+func fetchDB(dir string) (*blogdb.DB, error) {
+	src := os.Getenv("S3G_DB_URL")
+	if src == "" {
+		src = "https://s3g.meetgor.com/data/s3g.db"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, src, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("%s: %s", src, resp.Status)
+	}
+	path := filepath.Join(dir, "s3g-fetched.db")
+	f, err := os.Create(path)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := io.Copy(f, resp.Body); err != nil {
+		f.Close()
+		return nil, err
+	}
+	if err := f.Close(); err != nil {
+		return nil, err
+	}
+	return blogdb.Open(path)
+}
+
 func setup() {
 	start := time.Now()
+	var db *blogdb.DB
 	posts, err := findPosts()
-	if err != nil {
-		initErr = err
-		return
+	if err == nil {
+		db, err = blogdb.OpenFromPosts(context.Background(), posts, os.TempDir())
+	} else {
+		log.Printf("s3g: %v; fetching the published database", err)
+		db, err = fetchDB(os.TempDir())
 	}
-	db, err := blogdb.OpenFromPosts(context.Background(), posts, os.TempDir())
 	if err != nil {
 		initErr = err
 		return

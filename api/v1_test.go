@@ -1,11 +1,15 @@
 package handler
 
 import (
+	"context"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Mr-Destructive/sqlite-static-site-generator/pkg/blogdb"
 )
 
 func TestHandlerRewrittenPath(t *testing.T) {
@@ -31,4 +35,21 @@ func TestHandlerRewrittenPath(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"rows":[["A"]]`) {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
+}
+
+func TestFetchDB(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src.db")
+	if err := blogdb.Build(context.Background(), []byte(`[]`), src); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(src)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(b) }))
+	defer ts.Close()
+	t.Setenv("S3G_DB_URL", ts.URL)
+	db, err := fetchDB(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
 }
