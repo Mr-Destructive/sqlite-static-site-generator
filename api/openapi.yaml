@@ -1,0 +1,711 @@
+openapi: 3.2.0
+info:
+  title: s3g API
+  version: 1.0.0
+  summary: Query the meetgor.com blog as a SQLite database.
+  description: |
+    Read-only. Every endpoint reads one SQLite file, the same file served at
+    `/v1/db` and loaded by the browser shell. The data changes at most once a
+    day, so responses carry strong ETags and can be cached.
+
+    Reads with a body use the HTTP QUERY method (RFC 10008). QUERY is safe
+    and idempotent; the request body carries the query and must have a
+    Content-Type. Each QUERY endpoint lists accepted body types in the
+    `Accept-Query` response header. Where the same read fits in a URL, the
+    response has `Content-Location` and `Location` pointing at the
+    equivalent GET.
+
+    Errors are `application/problem+json` (RFC 9457).
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+  - url: https://sqlite-static-site-generator.vercel.app
+    description: Vercel deployment
+  - url: http://localhost:8080
+    description: Local `s3g serve`
+tags:
+  - name: sql
+  - name: posts
+  - name: meta
+paths:
+  /v1/openapi.json:
+    get:
+      tags: [meta]
+      operationId: getOpenAPI
+      summary: This document as JSON.
+      responses:
+        "200":
+          description: OpenAPI document.
+          content:
+            application/json:
+              schema: { type: object }
+  /v1/schema:
+    get:
+      tags: [meta]
+      operationId: getSchema
+      summary: Tables, views and columns.
+      responses:
+        "200":
+          description: Database schema.
+          headers: { ETag: { $ref: "#/components/headers/ETag" }, Cache-Control: { $ref: "#/components/headers/CacheControl" } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Schema" }
+        "304": { $ref: "#/components/responses/NotModified" }
+  /v1/query:
+    get:
+      tags: [sql]
+      operationId: getQuery
+      summary: Run one read-only SQL query given in the URL.
+      description: |
+        For short queries. Same rules and output as `QUERY /v1/query`.
+        The result format comes from `format`, else from `Accept`.
+      parameters:
+        - { name: sql, in: query, required: true, schema: { type: string, maxLength: 16384 } }
+        - name: params
+          in: query
+          description: JSON array (positional `?`) or object (named `:name`).
+          schema: { type: string }
+        - { $ref: "#/components/parameters/Format" }
+        - { $ref: "#/components/parameters/MaxRows" }
+      responses:
+        "200": { $ref: "#/components/responses/QueryResult" }
+        "304": { $ref: "#/components/responses/NotModified" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "406": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+    query:
+      tags: [sql]
+      operationId: queryQuery
+      summary: Run one read-only SQL query given in the body.
+      description: |
+        Send the SQL as `application/sql`, or as `application/json` with
+        parameters. Only one SELECT, WITH, VALUES or EXPLAIN statement is
+        accepted. Queries run on a read-only database with a time limit and
+        a row cap. If the query fits in a URL, `Content-Location` and
+        `Location` give the equivalent `GET /v1/query` URL.
+      parameters:
+        - { $ref: "#/components/parameters/Format" }
+        - { $ref: "#/components/parameters/MaxRows" }
+      requestBody:
+        required: true
+        content:
+          application/sql:
+            schema: { type: string, maxLength: 16384 }
+            example: SELECT section, COUNT(*) AS n FROM posts GROUP BY section
+          application/json:
+            schema: { $ref: "#/components/schemas/QueryRequest" }
+      responses:
+        "200": { $ref: "#/components/responses/QueryResult" }
+        "304": { $ref: "#/components/responses/NotModified" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "406": { $ref: "#/components/responses/Problem" }
+        "415": { $ref: "#/components/responses/UnsupportedQueryType" }
+        "422": { $ref: "#/components/responses/Problem" }
+    options:
+      tags: [sql]
+      operationId: optionsQuery
+      summary: Allowed methods and query formats.
+      responses:
+        "204": { $ref: "#/components/responses/Options" }
+  /v1/posts:
+    get:
+      tags: [posts]
+      operationId: listPosts
+      summary: List posts with simple filters.
+      description: |
+        Repeated `section` or `tag` values match any of them. `q` is plain
+        text; every word must match (prefix with a trailing `*`).
+        Follow `next_cursor`, or the `Link: rel="next"` header, for the next page.
+      parameters:
+        - { name: section, in: query, schema: { type: array, items: { type: string } }, explode: true }
+        - { name: tag, in: query, schema: { type: array, items: { type: string } }, explode: true }
+        - { name: since, in: query, description: "Inclusive, YYYY-MM-DD.", schema: { type: string, format: date } }
+        - { name: until, in: query, description: "Inclusive, YYYY-MM-DD.", schema: { type: string, format: date } }
+        - { name: q, in: query, description: Full-text search., schema: { type: string } }
+        - { $ref: "#/components/parameters/Sort" }
+        - { name: fields, in: query, description: Comma-separated field names., schema: { type: string } }
+        - { $ref: "#/components/parameters/Limit" }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200": { $ref: "#/components/responses/PostList" }
+        "304": { $ref: "#/components/responses/NotModified" }
+        "400": { $ref: "#/components/responses/Problem" }
+    query:
+      tags: [posts]
+      operationId: queryPosts
+      summary: List posts with a structured filter.
+      description: |
+        Everything `GET /v1/posts` does, plus `tags.all`. Unknown keys are
+        rejected. If the filter can be expressed as `GET /v1/posts`, the
+        response has `Content-Location` and `Location` with that URL.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PostFilter" }
+            example: { sections: [posts, til], tags: { all: [go, sql] }, since: "2025-01-01", q: "sqlite", sort: relevance, fields: [key, title, date, snippet], limit: 10 }
+      responses:
+        "200": { $ref: "#/components/responses/PostList" }
+        "304": { $ref: "#/components/responses/NotModified" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "415": { $ref: "#/components/responses/UnsupportedQueryType" }
+        "422": { $ref: "#/components/responses/Problem" }
+    options:
+      tags: [posts]
+      operationId: optionsPosts
+      summary: Allowed methods and query formats.
+      responses:
+        "204": { $ref: "#/components/responses/Options" }
+  /v1/posts/{section}/{slug}:
+    get:
+      tags: [posts]
+      operationId: getPost
+      summary: One post, as JSON, Markdown or HTML.
+      parameters:
+        - { name: section, in: path, required: true, schema: { type: string } }
+        - { name: slug, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The post. Pick the representation with `Accept`.
+          headers: { ETag: { $ref: "#/components/headers/ETag" }, Cache-Control: { $ref: "#/components/headers/CacheControl" } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Post" }
+            text/markdown:
+              schema: { type: string }
+            text/html:
+              schema: { type: string }
+        "304": { $ref: "#/components/responses/NotModified" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "406": { $ref: "#/components/responses/Problem" }
+  /v1/posts/{slug}:
+    get:
+      tags: [posts]
+      operationId: getPostBySlug
+      summary: One post by slug alone.
+      description: |
+        Slugs are unique within a section only. If exactly one post has this
+        slug it is returned, with `Content-Location` set to its canonical
+        URL. If several do, the response is 300 with the candidates.
+      parameters:
+        - { name: slug, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The post.
+          headers: { Content-Location: { $ref: "#/components/headers/ContentLocation" } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Post" }
+            text/markdown:
+              schema: { type: string }
+            text/html:
+              schema: { type: string }
+        "300":
+          description: More than one post has this slug.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Candidates" }
+        "304": { $ref: "#/components/responses/NotModified" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "406": { $ref: "#/components/responses/Problem" }
+  /v1/tags:
+    get:
+      tags: [posts]
+      operationId: listTags
+      summary: Tags with post counts, most used first.
+      responses:
+        "200":
+          description: Tags.
+          headers: { ETag: { $ref: "#/components/headers/ETag" } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TagList" }
+        "304": { $ref: "#/components/responses/NotModified" }
+  /v1/sections:
+    get:
+      tags: [posts]
+      operationId: listSections
+      summary: Sections with post counts and date ranges.
+      responses:
+        "200":
+          description: Sections.
+          headers: { ETag: { $ref: "#/components/headers/ETag" } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SectionList" }
+        "304": { $ref: "#/components/responses/NotModified" }
+  /v1/stats:
+    get:
+      tags: [meta]
+      operationId: getStats
+      summary: Counts, date range, posts per year and database facts.
+      responses:
+        "200":
+          description: Stats.
+          headers: { ETag: { $ref: "#/components/headers/ETag" } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Stats" }
+        "304": { $ref: "#/components/responses/NotModified" }
+  /v1/render:
+    get:
+      tags: [sql]
+      operationId: getRender
+      summary: Render a query result as an HTML page.
+      description: |
+        Runs the query, fills in `title`, `date`, `body_md` and `description`
+        by `slug` when the result has a slug but no body (as the shell does),
+        and renders it with the default templates. The share link is in the
+        `Link` header (`rel="alternate"`), and in the JSON representation.
+      parameters:
+        - { name: sql, in: query, required: true, schema: { type: string } }
+        - { name: params, in: query, schema: { type: string } }
+        - { name: mode, in: query, schema: { $ref: "#/components/schemas/RenderMode" } }
+        - { name: title, in: query, schema: { type: string } }
+        - { name: description, in: query, schema: { type: string } }
+      responses:
+        "200": { $ref: "#/components/responses/Render" }
+        "304": { $ref: "#/components/responses/NotModified" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "406": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+    query:
+      tags: [sql]
+      operationId: queryRender
+      summary: Render a query result, with custom templates.
+      description: |
+        Rendering is a deterministic read, so it is a QUERY. Use it for
+        custom templates or SQL too long for a URL.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RenderRequest" }
+      responses:
+        "200": { $ref: "#/components/responses/Render" }
+        "304": { $ref: "#/components/responses/NotModified" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "406": { $ref: "#/components/responses/Problem" }
+        "415": { $ref: "#/components/responses/UnsupportedQueryType" }
+        "422": { $ref: "#/components/responses/Problem" }
+    options:
+      tags: [sql]
+      operationId: optionsRender
+      summary: Allowed methods and query formats.
+      responses:
+        "204": { $ref: "#/components/responses/Options" }
+  /v1/db:
+    get:
+      tags: [meta]
+      operationId: getDatabase
+      summary: Download the SQLite file.
+      description: Supports `If-None-Match` and `Range`. Also served at `/data/s3g.db`.
+      responses:
+        "200":
+          description: The database file.
+          headers: { ETag: { $ref: "#/components/headers/ETag" } }
+          content:
+            application/vnd.sqlite3:
+              schema: { type: string, contentMediaType: application/vnd.sqlite3 }
+        "206":
+          description: Part of the file.
+        "304": { $ref: "#/components/responses/NotModified" }
+  /api/query:
+    get:
+      tags: [sql]
+      deprecated: true
+      operationId: legacyQueryGet
+      summary: Old query endpoint. Use /v1/query.
+      parameters:
+        - { name: sql, in: query, required: true, schema: { type: string } }
+        - { name: args, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: Result.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LegacyResult" }
+        "400":
+          description: Error.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LegacyError" }
+    post:
+      tags: [sql]
+      deprecated: true
+      operationId: legacyQueryPost
+      summary: Old query endpoint. Use QUERY /v1/query.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                sql: { type: string }
+                args: { type: array }
+      responses:
+        "200":
+          description: Result.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LegacyResult" }
+        "400":
+          description: Error.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LegacyError" }
+components:
+  parameters:
+    Format:
+      name: format
+      in: query
+      description: Overrides `Accept`.
+      schema: { type: string, enum: [json, csv, ndjson] }
+    MaxRows:
+      name: max_rows
+      in: query
+      description: Row cap, 1 to 10000. Default 1000.
+      schema: { type: integer, minimum: 1, maximum: 10000 }
+    Limit:
+      name: limit
+      in: query
+      description: Page size, 1 to 100. Default 20.
+      schema: { type: integer, minimum: 1, maximum: 100 }
+    Sort:
+      name: sort
+      in: query
+      description: Default `relevance` with `q`, else `-date`.
+      schema: { $ref: "#/components/schemas/Sort" }
+  headers:
+    ETag:
+      description: Strong validator of the representation.
+      schema: { type: string }
+    CacheControl:
+      description: Data responses are public and cacheable.
+      schema: { type: string }
+    ContentLocation:
+      description: GET URL for the same representation.
+      schema: { type: string }
+    Location:
+      description: Equivalent GET resource for a QUERY request.
+      schema: { type: string }
+    AcceptQuery:
+      description: Media types accepted as a QUERY body (RFC 10008, section 3).
+      schema: { type: string }
+    Allow:
+      schema: { type: string }
+    Link:
+      schema: { type: string }
+    Truncated:
+      description: "`true` if the row cap cut the result short."
+      schema: { type: string }
+  responses:
+    NotModified:
+      description: The cached representation is still current.
+    Problem:
+      description: Problem details.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    UnsupportedQueryType:
+      description: The QUERY body has an unsupported Content-Type.
+      headers: { Accept-Query: { $ref: "#/components/headers/AcceptQuery" } }
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    Options:
+      description: Allowed methods and accepted QUERY body types.
+      headers:
+        Allow: { $ref: "#/components/headers/Allow" }
+        Accept-Query: { $ref: "#/components/headers/AcceptQuery" }
+    QueryResult:
+      description: Query result in the negotiated format.
+      headers:
+        ETag: { $ref: "#/components/headers/ETag" }
+        Cache-Control: { $ref: "#/components/headers/CacheControl" }
+        Content-Location: { $ref: "#/components/headers/ContentLocation" }
+        Location: { $ref: "#/components/headers/Location" }
+        Accept-Query: { $ref: "#/components/headers/AcceptQuery" }
+        S3G-Truncated: { $ref: "#/components/headers/Truncated" }
+        Server-Timing:
+          description: "Query time, as `db;dur=<ms>`."
+          schema: { type: string }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/QueryResult" }
+        text/csv:
+          schema: { type: string }
+        application/x-ndjson:
+          schema: { type: string }
+    PostList:
+      description: One page of posts.
+      headers:
+        ETag: { $ref: "#/components/headers/ETag" }
+        Link: { $ref: "#/components/headers/Link" }
+        Content-Location: { $ref: "#/components/headers/ContentLocation" }
+        Location: { $ref: "#/components/headers/Location" }
+        Accept-Query: { $ref: "#/components/headers/AcceptQuery" }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/PostList" }
+    Render:
+      description: Rendered page, or the share link and payload as JSON.
+      headers:
+        ETag: { $ref: "#/components/headers/ETag" }
+        Link: { $ref: "#/components/headers/Link" }
+        Content-Location: { $ref: "#/components/headers/ContentLocation" }
+        Location: { $ref: "#/components/headers/Location" }
+      content:
+        text/html:
+          schema: { type: string }
+        application/json:
+          schema: { $ref: "#/components/schemas/RenderResult" }
+  schemas:
+    Problem:
+      type: object
+      required: [type, title, status]
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string }
+        errors:
+          type: array
+          items:
+            type: object
+            required: [name, reason]
+            properties:
+              name: { type: string }
+              reason: { type: string }
+    QueryRequest:
+      type: object
+      required: [sql]
+      additionalProperties: false
+      properties:
+        sql: { type: string, maxLength: 16384 }
+        params:
+          description: Array for `?` placeholders, object for `:name`.
+          type: [array, object]
+        format: { type: string, enum: [json, csv, ndjson] }
+        max_rows: { type: integer, minimum: 1, maximum: 10000 }
+    Column:
+      type: object
+      required: [name, type]
+      properties:
+        name: { type: string }
+        type: { type: [string, "null"], description: Declared type, null for expressions. }
+    QueryResult:
+      type: object
+      required: [columns, rows, row_count, truncated]
+      properties:
+        columns: { type: array, items: { $ref: "#/components/schemas/Column" } }
+        rows:
+          type: array
+          description: Blobs are base64 strings.
+          items: { type: array, items: { type: [string, number, integer, "null"] } }
+        row_count: { type: integer }
+        truncated: { type: boolean }
+    Sort:
+      type: string
+      enum: [-date, date, title, -title, relevance]
+    Field:
+      type: string
+      enum: [key, id, section, slug, path, title, date, tags, url, description, word_count, body_md, body_html, snippet, rank]
+    PostFilter:
+      type: object
+      additionalProperties: false
+      properties:
+        sections: { type: array, items: { type: string } }
+        tags:
+          type: object
+          additionalProperties: false
+          properties:
+            any: { type: array, items: { type: string } }
+            all: { type: array, items: { type: string } }
+        since: { type: string, format: date }
+        until: { type: string, format: date }
+        q: { type: string }
+        sort: { $ref: "#/components/schemas/Sort" }
+        fields: { type: array, items: { $ref: "#/components/schemas/Field" } }
+        limit: { type: integer, minimum: 1, maximum: 100 }
+        cursor: { type: string }
+    PostSummary:
+      type: object
+      description: The default fields are key, section, slug, title, date, tags, url, description, word_count.
+      required: [key]
+      properties:
+        key: { type: string, description: "`section/slug`, the stable id." }
+        id: { type: integer, description: Row id. Not stable across builds. }
+        section: { type: string }
+        slug: { type: string }
+        path: { type: string }
+        title: { type: [string, "null"] }
+        date: { type: [string, "null"], format: date }
+        tags: { type: array, items: { type: string } }
+        url: { type: [string, "null"] }
+        description: { type: [string, "null"] }
+        word_count: { type: integer }
+        body_md: { type: string }
+        body_html: { type: string }
+        snippet: { type: string, description: "With `q`: matching text, hits in <mark>." }
+        rank: { type: number, description: "With `q`: BM25 score, higher is better." }
+    Post:
+      allOf:
+        - { $ref: "#/components/schemas/PostSummary" }
+        - type: object
+          required: [key, id, section, slug, path, title, date, tags, url, description, word_count, body_md, body_html]
+    PostList:
+      type: object
+      required: [items, total, limit, next_cursor]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/PostSummary" } }
+        total: { type: integer, description: Posts matching the filter, across all pages. }
+        limit: { type: integer }
+        next_cursor: { type: [string, "null"] }
+    Candidates:
+      type: object
+      required: [candidates]
+      properties:
+        candidates:
+          type: array
+          items:
+            type: object
+            required: [key, href]
+            properties:
+              key: { type: string }
+              href: { type: string }
+    TagList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [tag, posts]
+            properties:
+              tag: { type: string }
+              posts: { type: integer }
+    SectionList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [section, posts, first_date, last_date]
+            properties:
+              section: { type: string }
+              posts: { type: integer }
+              first_date: { type: [string, "null"] }
+              last_date: { type: [string, "null"] }
+    Stats:
+      type: object
+      required: [posts, sections, tags, words, first_date, last_date, by_year, database]
+      properties:
+        posts: { type: integer }
+        sections: { type: integer }
+        tags: { type: integer }
+        words: { type: integer }
+        first_date: { type: [string, "null"] }
+        last_date: { type: [string, "null"] }
+        by_year:
+          type: array
+          items:
+            type: object
+            required: [year, posts]
+            properties:
+              year: { type: string }
+              posts: { type: integer }
+        database:
+          type: object
+          required: [schema_version, etag, size_bytes, source_sha256]
+          properties:
+            schema_version: { type: integer }
+            etag: { type: string }
+            size_bytes: { type: integer }
+            source_sha256: { type: string }
+    Schema:
+      type: object
+      required: [schema_version, tables, functions]
+      properties:
+        schema_version: { type: integer }
+        tables:
+          type: array
+          items:
+            type: object
+            required: [name, type, sql, columns]
+            properties:
+              name: { type: string }
+              type: { type: string, enum: [table, view, virtual] }
+              sql: { type: string }
+              columns:
+                type: array
+                items:
+                  type: object
+                  required: [name, type, notnull, pk]
+                  properties:
+                    name: { type: string }
+                    type: { type: string }
+                    notnull: { type: boolean }
+                    pk: { type: boolean }
+        functions: { type: array, items: { type: string } }
+    RenderMode:
+      type: string
+      enum: [auto, list, post]
+    RenderRequest:
+      type: object
+      required: [sql]
+      additionalProperties: false
+      properties:
+        sql: { type: string }
+        params: { type: [array, object] }
+        mode: { $ref: "#/components/schemas/RenderMode" }
+        vars:
+          type: object
+          additionalProperties: false
+          properties:
+            title: { type: string }
+            description: { type: string }
+            layout_class: { type: string }
+        templates:
+          type: object
+          additionalProperties: false
+          properties:
+            layout: { type: string, description: "Uses {{title}} and {{body}}." }
+            post: { type: string, description: "Uses {{title}}, {{date}}, {{description}}, {{content}}." }
+    SharePayload:
+      type: object
+      description: Version 1 payload, as made by the browser shell. LZ-string compressed into the share URL fragment.
+      required: [version, sql, columns, rows, mode, vars, templates, error]
+      properties:
+        version: { type: integer, const: 1 }
+        sql: { type: string }
+        columns: { type: array, items: { type: string } }
+        rows: { type: array, items: { type: array } }
+        mode: { $ref: "#/components/schemas/RenderMode" }
+        vars: { type: object }
+        templates: { type: object }
+        error: { type: string }
+    RenderResult:
+      type: object
+      required: [share_url, html, payload]
+      properties:
+        share_url: { type: string }
+        html: { type: string }
+        payload: { $ref: "#/components/schemas/SharePayload" }
+    LegacyResult:
+      type: object
+      required: [columns, rows]
+      properties:
+        columns: { type: array, items: { type: string } }
+        rows: { type: array, items: { type: array } }
+    LegacyError:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
