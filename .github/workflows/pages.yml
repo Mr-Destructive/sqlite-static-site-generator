@@ -3,6 +3,11 @@ name: Deploy Pages
 on:
   push:
     branches: ["main"]
+  # Sync jobs push with GITHUB_TOKEN, and those pushes never trigger `push`.
+  # workflow_run is exempt from that rule, so redeploy whenever a sync finishes.
+  workflow_run:
+    workflows: ["Sync Posts", "Sync Newsletter"]
+    types: [completed]
   workflow_dispatch: {}
 
 permissions:
@@ -16,6 +21,7 @@ concurrency:
 
 jobs:
   deploy:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
