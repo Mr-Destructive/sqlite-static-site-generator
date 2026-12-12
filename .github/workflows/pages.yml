@@ -28,6 +28,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      # The shell, the API and the CLI all read this file. It is a build
+      # output, not committed, so weekly syncs do not grow the repo.
+      - name: Build data/s3g.db
+        run: go run ./cmd/s3g db build --posts data/posts.json -o data/s3g.db
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

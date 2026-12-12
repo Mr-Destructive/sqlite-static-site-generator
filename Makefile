@@ -42,3 +42,19 @@ clean:
 	rm -rf $(CMARK_DIR) $(CMARK_TAR) $(TARGET)
 
 .PHONY: all clean
+
+# s3g database, CLI and tests
+
+db: data/s3g.db
+
+data/s3g.db: data/posts.json pkg/blogdb/schema.sql
+	go run ./cmd/s3g db build --posts data/posts.json -o data/s3g.db
+
+s3g:
+	go build -o s3g ./cmd/s3g
+
+test: db
+	go test ./...
+	node --test test/
+
+.PHONY: db s3g test
