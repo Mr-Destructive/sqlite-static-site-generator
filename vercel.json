@@ -4,12 +4,13 @@
     { "src": "index.html", "use": "@vercel/static" },
     { "src": "app.js", "use": "@vercel/static" },
     { "src": "styles.css", "use": "@vercel/static" },
-    { "src": "data/**", "use": "@vercel/static" },
-    { "src": "api/index.js", "use": "@vercel/node" }
+    { "src": "data/posts.json", "use": "@vercel/static" },
+    { "src": "public/**", "use": "@vercel/static" },
+    { "src": "docs/s3g/templates/**", "use": "@vercel/static" },
+    { "src": "api/v1.go", "use": "@vercel/go", "config": { "includeFiles": ["data/posts.json"] } }
   ],
   "routes": [
-    { "src": "^/api/?(.*)$", "dest": "/api/index.js" },
-    { "src": "^/data/(.*)$", "dest": "/data/$1" },
+    { "src": "^/(v1(?:/.*)?|api/query|data/s3g\\.db)$", "dest": "/api/v1.go?s3g_path=$1" },
     { "handle": "filesystem" },
     { "src": "/(.*)", "dest": "/index.html" }
   ]
