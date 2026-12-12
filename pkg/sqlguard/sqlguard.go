@@ -88,14 +88,22 @@ func Check(sql string) error {
 		return reject("only SELECT, WITH, VALUES and EXPLAIN queries are allowed; got %q", first.text)
 	}
 	for i, t := range st {
-		if t.kind != tWord {
-			continue
-		}
-		u := t.upper()
 		next := ""
 		if i+1 < len(st) {
 			next = st[i+1].text
 		}
+		if t.kind == tIdent {
+			// SQLite takes a quoted name as a function name too:
+			// "load_extension"(...), [edit](...), `readfile`(...).
+			if u := strings.ToUpper(unquote(t.text)); deniedFuncs[u] && next == "(" {
+				return reject("function %s() is not allowed", strings.ToLower(u))
+			}
+			continue
+		}
+		if t.kind != tWord {
+			continue
+		}
+		u := t.upper()
 		if deniedFuncs[u] && next == "(" {
 			return reject("function %s() is not allowed", strings.ToLower(u))
 		}
@@ -224,4 +232,16 @@ func scanQuoted(s string, i int, q byte) (int, error) {
 		}
 	}
 	return 0, reject("unterminated quoted text starting at byte %d", i)
+}
+
+// unquote returns the name inside a quoted identifier token.
+func unquote(s string) string {
+	if len(s) < 2 {
+		return s
+	}
+	if s[0] == '[' {
+		return s[1 : len(s)-1]
+	}
+	q := s[:1]
+	return strings.ReplaceAll(s[1:len(s)-1], q+q, q)
 }

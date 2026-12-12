@@ -70,3 +70,38 @@ func TestBuildContents(t *testing.T) {
 		t.Fatal("write succeeded on read-only handle")
 	}
 }
+
+// The layers under sqlguard: even SQL the guard lets through (or a guard
+// bug) cannot write, attach, change query_only or load code.
+func TestConnRefusesWritesAndExtensions(t *testing.T) {
+	path := buildFixture(t)
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := context.Background()
+	c, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	before, _ := os.ReadFile(path)
+	for _, q := range []string{
+		`SELECT "load_extension"('/tmp/x.so')`,
+		"DELETE FROM posts",
+		"PRAGMA query_only = 0",
+		"ATTACH DATABASE '" + filepath.Join(t.TempDir(), "x.db") + "' AS x",
+		"VACUUM INTO '" + filepath.Join(t.TempDir(), "copy.db") + "'",
+	} {
+		if _, err := c.ExecContext(ctx, q); err == nil && q != "PRAGMA query_only = 0" {
+			t.Errorf("%s: no error", q)
+		}
+	}
+	if _, err := c.ExecContext(ctx, "UPDATE posts SET title = 'x'"); err == nil {
+		t.Error("write allowed after PRAGMA query_only = 0")
+	}
+	if after, _ := os.ReadFile(path); !bytes.Equal(before, after) {
+		t.Fatal("database file changed")
+	}
+}
