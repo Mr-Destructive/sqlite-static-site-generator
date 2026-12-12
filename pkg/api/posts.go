@@ -494,7 +494,9 @@ func (s *Server) postReply(r *http.Request, p *postRow) *reply {
 	case s3g.MediaMarkdown:
 		return newReply(http.StatusOK, s3g.MediaMarkdown+"; charset=utf-8", []byte(p.body.String))
 	case s3g.MediaHTML:
-		return newReply(http.StatusOK, s3g.MediaHTML+"; charset=utf-8", []byte(blogdb.Markdown(p.body.String)))
+		rep := newReply(http.StatusOK, s3g.MediaHTML+"; charset=utf-8", []byte(blogdb.Markdown(p.body.String)))
+		rep.header.Set("Content-Security-Policy", renderCSP)
+		return rep
 	}
 	return notAcceptable(offers...)
 }

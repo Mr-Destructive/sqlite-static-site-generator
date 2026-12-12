@@ -188,7 +188,17 @@ const (
 func setCORS(h http.Header) {
 	h.Set("Access-Control-Allow-Origin", "*")
 	h.Set("Access-Control-Expose-Headers", corsExpose)
+	// Every body here can carry caller-chosen bytes; never let a browser
+	// sniff one into HTML.
+	h.Set("X-Content-Type-Options", "nosniff")
 }
+
+// renderCSP is sent with rendered HTML. Pages are built from caller SQL,
+// results and templates, so they get a sandbox with no scripts and an
+// opaque origin: styles and images load, nothing runs on the API origin.
+const renderCSP = "sandbox allow-popups allow-popups-to-escape-sandbox; default-src 'none'; " +
+	"style-src 'unsafe-inline' https:; img-src https: data:; font-src https: data:; " +
+	"base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 // ServeHTTP routes a request.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {

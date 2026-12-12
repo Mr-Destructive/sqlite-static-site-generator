@@ -225,6 +225,7 @@ func (s *Server) render(r *http.Request, req s3g.RenderRequest) *reply {
 		rep = jsonReply(http.StatusOK, s3g.RenderResult{ShareURL: share, HTML: page, Payload: p})
 	} else {
 		rep = newReply(http.StatusOK, s3g.MediaHTML+"; charset=utf-8", []byte(page))
+		rep.header.Set("Content-Security-Policy", renderCSP)
 	}
 	// The share link carries a fragment, which Content-Location cannot.
 	if len(share) < 8000 {
