@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	neturl "net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -352,7 +353,7 @@ On a terminal the post is printed with a header; otherwise as Markdown.`,
 			if p.Title != nil {
 				title = *p.Title
 			}
-			fmt.Fprintln(a.stdout, pr.bold(title))
+			fmt.Fprintln(a.stdout, pr.bold(termSafe(title)))
 			pairs := [][2]string{{"key", p.Key}}
 			if p.Date != nil {
 				pairs = append(pairs, [2]string{"date", *p.Date})
@@ -366,7 +367,7 @@ On a terminal the post is printed with a header; otherwise as Markdown.`,
 			pairs = append(pairs, [2]string{"words", strconv.Itoa(p.WordCount)})
 			pr.kv(pairs)
 			fmt.Fprintln(a.stdout)
-			fmt.Fprintln(a.stdout, strings.TrimRight(p.BodyMD, "\n"))
+			fmt.Fprintln(a.stdout, termSafe(strings.TrimRight(p.BodyMD, "\n")))
 			return nil
 		},
 	}
@@ -785,7 +786,15 @@ func (a *app) dbCmd() *cobra.Command {
 	return cmd
 }
 
+// openBrowser opens an http or https URL. The URL comes from the server
+// (a share link, a post's url), so anything else (file:, a path, an
+// option) is refused: on Windows FileProtocolHandler runs a local path.
 func openBrowser(url string) error {
+	u, err := neturl.Parse(url)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("not opening %q: only http and https links are opened", termSafe(url))
+	}
+	url = u.String()
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "darwin":

@@ -28,6 +28,34 @@ func (p *printer) style(code, s string) string {
 func (p *printer) bold(s string) string { return p.style("1", s) }
 func (p *printer) dim(s string) string  { return p.style("2", s) }
 
+// termSafe drops control characters (ESC, CSI, OSC, BEL, CR, ...) from
+// text that came from the server or the database, so a post title or a
+// query result cannot move the cursor, retitle the window, write the
+// clipboard or fake output. Newlines and tabs are kept.
+func termSafe(s string) string {
+	clean := true
+	for _, r := range s {
+		if isControl(r) {
+			clean = false
+			break
+		}
+	}
+	if clean {
+		return s
+	}
+	var b strings.Builder
+	for _, r := range s {
+		if !isControl(r) {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+func isControl(r rune) bool {
+	return r < 0x20 && r != '\n' && r != '\t' || r == 0x7f || r >= 0x80 && r <= 0x9f
+}
+
 // cellString formats one value for display.
 func cellString(v any) (string, bool) {
 	switch x := v.(type) {
@@ -81,18 +109,20 @@ func (p *printer) tsv(cols []string, rows [][]any) {
 }
 
 func (p *printer) table(cols []string, rows [][]any) {
+	cols = append([]string(nil), cols...)
 	text := make([][]string, len(rows))
 	null := make([][]bool, len(rows))
 	widths := make([]int, len(cols))
 	for i, c := range cols {
-		widths[i] = runewidth.StringWidth(c)
+		cols[i] = termSafe(strings.Join(strings.Fields(c), " "))
+		widths[i] = runewidth.StringWidth(cols[i])
 	}
 	for i, r := range rows {
 		text[i] = make([]string, len(r))
 		null[i] = make([]bool, len(r))
 		for j, v := range r {
 			s, isNull := cellString(v)
-			s = strings.Join(strings.Fields(s), " ") // one line per row
+			s = termSafe(strings.Join(strings.Fields(s), " ")) // one line per row
 			text[i][j], null[i][j] = s, isNull
 			if w := runewidth.StringWidth(s); j < len(widths) && w > widths[j] {
 				widths[j] = w
@@ -152,7 +182,7 @@ func (p *printer) kv(pairs [][2]string) {
 		}
 	}
 	for _, kv := range pairs {
-		fmt.Fprintf(p.w, "%s  %s\n", p.bold(runewidth.FillRight(kv[0], w)), kv[1])
+		fmt.Fprintf(p.w, "%s  %s\n", p.bold(runewidth.FillRight(kv[0], w)), termSafe(kv[1]))
 	}
 }
 

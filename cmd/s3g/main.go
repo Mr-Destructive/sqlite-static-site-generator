@@ -133,7 +133,7 @@ func (a *app) exitCode(err error) int {
 			msg += fmt.Sprintf("\n  %s: %s", fe.Name, fe.Reason)
 		}
 	}
-	fmt.Fprintf(a.stderr, "s3g: %s\n", msg)
+	fmt.Fprintf(a.stderr, "s3g: %s\n", termSafe(msg))
 	return code
 }
 

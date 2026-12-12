@@ -52,7 +52,9 @@ type linerReader struct {
 
 func (l linerReader) Close() error {
 	if l.history != "" {
-		if f, err := os.Create(l.history); err == nil {
+		// History holds every query typed; keep it private.
+		if f, err := os.OpenFile(l.history, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600); err == nil {
+			f.Chmod(0o600)
 			l.WriteHistory(f)
 			f.Close()
 		}
