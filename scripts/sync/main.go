@@ -64,13 +64,9 @@ func main() {
 		die(err)
 	}
 
+	// data/s3g.db is built from posts.json by `s3g db build` at deploy time.
 	postsJSONPath := filepath.Join(dataDir, "posts.json")
-	seedSQLPath := filepath.Join(dataDir, "seed.sql")
-
 	if err := writePostsJSON(postsJSONPath, posts); err != nil {
-		die(err)
-	}
-	if err := writeSeedSQL(seedSQLPath, posts); err != nil {
 		die(err)
 	}
 
@@ -100,48 +96,6 @@ func writePostsJSON(path string, posts []Post) error {
 		return err
 	}
 	return os.WriteFile(path, append(b, '\n'), 0o644)
-}
-
-func writeSeedSQL(path string, posts []Post) error {
-	var sb strings.Builder
-	sb.WriteString("PRAGMA journal_mode = OFF;\nPRAGMA synchronous = OFF;\n\n")
-	sb.WriteString("CREATE TABLE IF NOT EXISTS posts (\n  id INTEGER PRIMARY KEY,\n  slug TEXT NOT NULL UNIQUE,\n  section TEXT,\n  path TEXT NOT NULL UNIQUE,\n  title TEXT,\n  date TEXT,\n  tags_json TEXT,\n  meta_json TEXT,\n  body_md TEXT\n);\n\n")
-	sb.WriteString("CREATE TABLE IF NOT EXISTS tags (\n  id INTEGER PRIMARY KEY,\n  tag TEXT NOT NULL UNIQUE\n);\n\n")
-	sb.WriteString("CREATE TABLE IF NOT EXISTS post_tags (\n  post_id INTEGER NOT NULL,\n  tag_id INTEGER NOT NULL,\n  PRIMARY KEY (post_id, tag_id),\n  FOREIGN KEY(post_id) REFERENCES posts(id),\n  FOREIGN KEY(tag_id) REFERENCES tags(id)\n);\n\n")
-	sb.WriteString("DELETE FROM post_tags;\nDELETE FROM tags;\nDELETE FROM posts;\n\n")
-
-	tagIDs := map[string]int{}
-	nextTagID := 1
-	for _, p := range posts {
-		tagsJSON, _ := json.Marshal(p.Tags)
-		metaJSON, _ := json.Marshal(p.Meta)
-		sb.WriteString("INSERT INTO posts(slug, section, path, title, date, tags_json, meta_json, body_md) VALUES (")
-		sb.WriteString(csvSQL(p.Slug) + ", ")
-		sb.WriteString(csvSQL(p.Section) + ", ")
-		sb.WriteString(csvSQL(p.Path) + ", ")
-		sb.WriteString(csvSQL(p.Title) + ", ")
-		sb.WriteString(csvSQL(p.Date) + ", ")
-		sb.WriteString(csvSQL(string(tagsJSON)) + ", ")
-		sb.WriteString(csvSQL(string(metaJSON)) + ", ")
-		sb.WriteString(csvSQL(p.BodyMD) + ");\n")
-
-		for _, t := range p.Tags {
-			id, ok := tagIDs[t]
-			if !ok {
-				id = nextTagID
-				tagIDs[t] = id
-				nextTagID++
-				sb.WriteString(fmt.Sprintf("INSERT INTO tags(id, tag) VALUES (%d, %s);\n", id, csvSQL(t)))
-			}
-			sb.WriteString(fmt.Sprintf("INSERT INTO post_tags(post_id, tag_id) VALUES ((SELECT id FROM posts WHERE slug=%s), %d);\n", csvSQL(p.Slug), id))
-		}
-	}
-
-	return os.WriteFile(path, []byte(sb.String()), 0o644)
-}
-
-func csvSQL(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
 }
 
 func buildPath(section, slug string) string {
@@ -292,7 +246,8 @@ func parseFeedItem(item *gofeed.Item, rawContent string) (Post, bool) {
 	}
 
 	date := ""
-	if item.PublishedParsed != nil {
+	// A missing pubDate parses as the zero time; store no date instead.
+	if item.PublishedParsed != nil && !item.PublishedParsed.IsZero() && item.PublishedParsed.Year() > 1 {
 		date = item.PublishedParsed.Format("2006-01-02")
 	}
 	body := strings.TrimSpace(rawContent)
