@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"os"
 	"strings"
 	"testing"
 )
@@ -37,5 +38,21 @@ func TestTerminalOutputDropsControls(t *testing.T) {
 	p.kv([][2]string{{"title", evil}})
 	if strings.ContainsAny(buf.String(), "\x1b\x07\r") {
 		t.Fatalf("escape sequences in terminal output: %q", buf.String())
+	}
+}
+
+func TestServePostsDirIsPrivate(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	dir, err := servePostsDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.HasPrefix(dir, os.TempDir()+string(os.PathSeparator)+"s3g") {
+		t.Fatalf("shared temp dir %s", dir)
+	}
+	st, err := os.Stat(dir)
+	if err != nil || st.Mode().Perm() != 0o700 {
+		t.Fatalf("%s: %v %v", dir, st.Mode(), err)
 	}
 }

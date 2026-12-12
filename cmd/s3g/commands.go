@@ -713,8 +713,13 @@ database) or a database built from --posts.`,
 			var db *blogdb.DB
 			var err error
 			if posts != "" {
-				dir := filepath.Join(os.TempDir(), "s3g")
-				os.MkdirAll(dir, 0o755)
+				// Not a shared /tmp/s3g: another local user could create
+				// it first and plant the database (its name is a hash of
+				// the public posts.json) or a symlink.
+				var dir string
+				if dir, err = servePostsDir(); err != nil {
+					return err
+				}
 				db, err = blogdb.OpenFromPosts(cmd.Context(), posts, dir)
 			} else {
 				path := a.cfg.DB
@@ -784,6 +789,19 @@ func (a *app) dbCmd() *cobra.Command {
 	build.Flags().StringVarP(&out, "output", "o", "data/s3g.db", "output database")
 	cmd.AddCommand(build)
 	return cmd
+}
+
+// servePostsDir is a private directory for databases built by serve --posts.
+func servePostsDir() (string, error) {
+	base, err := os.UserCacheDir()
+	if err != nil {
+		return os.MkdirTemp("", "s3g-serve-")
+	}
+	dir := filepath.Join(base, "s3g", "serve")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	return dir, nil
 }
 
 // openBrowser opens an http or https URL. The URL comes from the server
