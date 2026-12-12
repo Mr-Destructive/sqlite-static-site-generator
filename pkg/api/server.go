@@ -43,6 +43,10 @@ type Options struct {
 	// MaxQueries is how many user queries may run at once; more wait
 	// for a slot until their timeout, then get 503.
 	MaxQueries int
+	// DBRedirect, when set, answers GET /v1/db with a 307 to this URL
+	// instead of streaming the file. Serverless hosts cap response bodies
+	// (Vercel: 4.5 MB) below the database size.
+	DBRedirect string
 }
 
 // Server is an http.Handler for the API.

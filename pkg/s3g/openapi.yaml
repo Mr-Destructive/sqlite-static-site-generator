@@ -312,6 +312,12 @@ paths:
         "206":
           description: Part of the file.
         "304": { $ref: "#/components/responses/NotModified" }
+        "307":
+          description: >-
+            Hosted deployments answer with a redirect to the identical static copy,
+            because the file is larger than a serverless response may be.
+          headers:
+            Location: { schema: { type: string, format: uri } }
   /api/query:
     get:
       tags: [sql]

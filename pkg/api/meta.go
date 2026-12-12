@@ -144,6 +144,11 @@ func (s *Server) getStats(r *http.Request) *reply {
 // GET /v1/db and /data/s3g.db. http.ServeContent handles HEAD, Range,
 // If-None-Match and If-Modified-Since.
 func (s *Server) serveDB(w http.ResponseWriter, r *http.Request) {
+	if s.opt.DBRedirect != "" {
+		w.Header().Set("Cache-Control", cacheControl)
+		http.Redirect(w, r, s.opt.DBRedirect, http.StatusTemporaryRedirect)
+		return
+	}
 	f, err := os.Open(s.db.Path)
 	if err != nil {
 		s.write(w, r, errReply(err))

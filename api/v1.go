@@ -94,7 +94,13 @@ func setup() {
 		initErr = err
 		return
 	}
-	srv, initErr = api.New(db, api.Options{ShareBase: os.Getenv("S3G_SHARE_BASE")})
+	// The database is larger than a Vercel function may return, so point
+	// downloads at the identical copy GitHub Pages builds from the same commit.
+	redirect := os.Getenv("S3G_DB_REDIRECT")
+	if redirect == "" {
+		redirect = "https://s3g.meetgor.com/data/s3g.db"
+	}
+	srv, initErr = api.New(db, api.Options{ShareBase: os.Getenv("S3G_SHARE_BASE"), DBRedirect: redirect})
 	log.Printf("s3g: database ready in %s (%d bytes)", time.Since(start).Round(time.Millisecond), db.Size)
 }
 

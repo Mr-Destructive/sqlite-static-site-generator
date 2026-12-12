@@ -19,7 +19,7 @@ Base URL: `https://sqlite-static-site-generator.vercel.app`. Locally:
 | GET | `/v1/stats` | Counts, posts per year, database facts |
 | GET, QUERY | `/v1/render` | Render a query result as a page, plus a share link |
 | GET | `/v1/schema` | Tables, views, columns |
-| GET | `/v1/db` | The SQLite file (`If-None-Match`, `Range`) |
+| GET | `/v1/db` | The SQLite file (`If-None-Match`, `Range`). On Vercel, a 307 to the same file on GitHub Pages, since it is over the 4.5 MB response limit |
 | GET | `/v1/openapi.json` | This API, described |
 | GET, POST | `/api/query` | Old endpoint, deprecated, same rules |
 

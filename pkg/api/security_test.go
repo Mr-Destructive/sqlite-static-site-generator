@@ -107,3 +107,31 @@ func TestConcurrentQueriesAreBounded(t *testing.T) {
 		t.Fatalf("with a free slot: %d", code)
 	}
 }
+
+// On serverless hosts the database is bigger than a function response may be,
+// so /v1/db redirects to a static copy.
+func TestDBRedirect(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s3g.db")
+	if err := blogdb.Build(context.Background(), fixturePosts(), path); err != nil {
+		t.Fatal(err)
+	}
+	db, err := blogdb.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	srv, err := New(db, Options{DBRedirect: "https://example.test/data/s3g.db"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/v1/db", "/data/s3g.db"} {
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusTemporaryRedirect {
+			t.Fatalf("%s: status %d, want 307", path, rec.Code)
+		}
+		if got := rec.Header().Get("Location"); got != "https://example.test/data/s3g.db" {
+			t.Fatalf("%s: Location %q", path, got)
+		}
+	}
+}
