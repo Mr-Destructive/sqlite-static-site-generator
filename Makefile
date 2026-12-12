@@ -32,8 +32,8 @@ $(CMARK_DIR)/build/src/libcmark.a: $(CMARK_DIR)
 
 # 4. Build extension
 # We link statically against libcmark.a so the .so is portable-ish
-$(TARGET): extension.c $(CMARK_DIR)/build/src/libcmark.a
-	$(CC) -fPIC -shared -o $@ extension.c \
+$(TARGET): ext/markdown.c $(CMARK_DIR)/build/src/libcmark.a
+	$(CC) -fPIC -shared -o $@ ext/markdown.c \
 		-I$(CMARK_DIR)/src \
 		-I$(CMARK_DIR)/build/src \
 		$(CMARK_DIR)/build/src/libcmark.a
