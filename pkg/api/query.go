@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -18,6 +19,9 @@ import (
 	"github.com/Mr-Destructive/sqlite-static-site-generator"
 	"github.com/Mr-Destructive/sqlite-static-site-generator/pkg/sqlguard"
 )
+
+// sqliteCode matches the " (1)" result code modernc appends to messages.
+var sqliteCode = regexp.MustCompile(` \(\d+\)$`)
 
 // queryError is a failed user query, with the reply to send.
 type queryError struct{ rep *reply }
@@ -104,7 +108,8 @@ func (s *Server) execute(ctx context.Context, q string, params any, maxRows int)
 			return &queryError{problem(http.StatusUnprocessableEntity, "query-timeout", "Query timed out",
 				fmt.Sprintf("The query ran longer than %s and was stopped.", s.opt.Timeout))}
 		}
-		return &queryError{problem(http.StatusUnprocessableEntity, "sql-error", "SQL error", strings.TrimPrefix(err.Error(), "SQL logic error: "))}
+		msg := sqliteCode.ReplaceAllString(strings.TrimPrefix(err.Error(), "SQL logic error: "), "")
+		return &queryError{problem(http.StatusUnprocessableEntity, "sql-error", "SQL error", msg)}
 	}
 	rows, err := conn.QueryContext(ctx, q, args...)
 	if err != nil {
