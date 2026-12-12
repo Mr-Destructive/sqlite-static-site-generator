@@ -120,9 +120,18 @@
         layout_class: vars.layout_class || ''
       }, ['body']);
 
-      document.open();
-      document.write(page);
-      document.close();
+      // The page is built from the share link: anyone can put any HTML in
+      // it (templates, html columns, raw HTML in Markdown). Show it in a
+      // sandboxed frame with no scripts and an opaque origin, never as
+      // this document, so a link cannot run code on this site.
+      const frame = document.createElement('iframe');
+      frame.setAttribute('sandbox', 'allow-popups allow-popups-to-escape-sandbox');
+      frame.setAttribute('referrerpolicy', 'no-referrer');
+      frame.title = pageTitle;
+      frame.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0';
+      frame.srcdoc = page;
+      document.title = pageTitle;
+      document.body.replaceChildren(frame);
     }
 
     main();
